@@ -46,6 +46,25 @@ def load_agent():
     return db, agent
 
 
+def load_csv_agent(csv_bytes: bytes, filename: str):
+    """Build a fresh agent backed by a user-uploaded CSV."""
+    engine, table_name = csv_to_engine(csv_bytes, filename)
+
+    # Build a Database wrapper around the in-memory SQLite engine
+    db = Database.__new__(Database)
+    db.url = "sqlite://"
+    db.engine = engine
+    db.sample_rows = 3
+    db.timeout_ms = 5_000
+
+    agent = build_graph(
+        config.get_llm(), db,
+        max_attempts=config.MAX_ATTEMPTS, max_rows=config.MAX_ROWS,
+        checkpointer=MemorySaver(),
+    )
+    return db, agent, table_name
+
+
 def render_chart(chart: dict | None, df: pd.DataFrame) -> bool:
     if not chart:
         return False
@@ -100,8 +119,9 @@ except Exception as e:  # missing API key, missing DB, etc.
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = str(uuid.uuid4())
     st.session_state.turns = []
-    # history: list of {session_id, question, timestamp, row_count}
+    # history: list of {id, question, timestamp, row_count}
     st.session_state.history = []
+    st.session_state.csv_agent = None   # None = use built-in DB
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
@@ -113,11 +133,39 @@ with st.sidebar:
         st.session_state.turns = []
         st.rerun()
 
-    # -- Example questions
-    st.subheader("💡 Try asking")
-    for q in EXAMPLES:
-        if st.button(q, use_container_width=True, key=f"ex-{q}"):
-            st.session_state.pending = q
+    # -- CSV upload
+    st.divider()
+    st.subheader("📂 Upload your own CSV")
+    uploaded = st.file_uploader("Upload a CSV to query it", type=["csv"], label_visibility="collapsed")
+    if uploaded is not None:
+        if st.button("🔄 Load CSV into agent", use_container_width=True):
+            with st.spinner(f"Loading `{uploaded.name}`…"):
+                try:
+                    result = load_csv_agent(uploaded.getvalue(), uploaded.name)
+                    st.session_state.csv_agent = result
+                    st.session_state.thread_id = str(uuid.uuid4())
+                    st.session_state.turns = []
+                    st.success(f"✅ Loaded `{uploaded.name}` — now querying your CSV!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Could not load CSV: {e}")
+    if st.session_state.get("csv_agent"):
+        if st.button("🗄️ Back to sample database", use_container_width=True):
+            st.session_state.csv_agent = None
+            st.session_state.thread_id = str(uuid.uuid4())
+            st.session_state.turns = []
+            st.rerun()
+
+    # -- Active data source indicator
+    if st.session_state.get("csv_agent"):
+        st.info("📂 Querying your uploaded CSV", icon="📂")
+    else:
+        # -- Example questions (only shown for sample DB)
+        st.divider()
+        st.subheader("💡 Try asking")
+        for q in EXAMPLES:
+            if st.button(q, use_container_width=True, key=f"ex-{q}"):
+                st.session_state.pending = q
 
     # -- Query history
     if st.session_state.get("history"):
@@ -140,15 +188,24 @@ with st.sidebar:
 
     # -- Schema viewer
     st.divider()
-    with st.expander(f"🗂️ Schema ({len(db.table_names)} tables)"):
-        st.code(db.schema, language="text")
+    active_db_view = st.session_state.csv_agent[0] if st.session_state.get("csv_agent") else db
+    with st.expander(f"🗂️ Schema ({len(active_db_view.table_names)} tables)"):
+        st.code(active_db_view.schema, language="text")
 
 # ------------------------------------------------------------------ chat
 st.header("Ask your database anything")
-st.caption(
-    "Plain English in → validated SQL, results, a chart and an answer out. "
-    "Errors are fed back to the agent so it can fix its own queries."
-)
+csv_active = st.session_state.get("csv_agent") is not None
+if csv_active:
+    _, _, csv_table = st.session_state.csv_agent
+    st.info(f"📂 Querying uploaded CSV — table: `{csv_table}`")
+else:
+    st.caption(
+        "Plain English in → validated SQL, results, a chart and an answer out. "
+        "Errors are fed back to the agent so it can fix its own queries."
+    )
+
+# Pick the active agent (CSV or default) — defined once here, used below
+active_agent = st.session_state.csv_agent[1] if csv_active else agent
 
 for turn in st.session_state.turns:
     with st.chat_message("user"):
@@ -166,7 +223,7 @@ if question:
         cfg = {"configurable": {"thread_id": st.session_state.thread_id}}
         with st.status("Thinking…", expanded=True) as status:
             try:
-                for update in agent.stream(initial_state(question), cfg, stream_mode="updates"):
+                for update in active_agent.stream(initial_state(question), cfg, stream_mode="updates"):
                     for node, data in update.items():
                         label = STEP_LABELS.get(node, node)
                         if node == "generate_sql" and data.get("attempts", 1) > 1:
@@ -183,7 +240,7 @@ if question:
                 st.error(f"Agent error: {e}")
                 st.stop()
 
-        final = agent.get_state(cfg).values
+        final = active_agent.get_state(cfg).values
         turn = {
             "id": len(st.session_state.turns),
             "question": question,
