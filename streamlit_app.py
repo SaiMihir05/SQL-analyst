@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import uuid
 
 import pandas as pd
@@ -75,8 +76,12 @@ def render_result(turn: dict) -> None:
         i = 1
     with tabs[i]:
         st.dataframe(df, use_container_width=True, hide_index=True)
-        st.download_button("Download CSV", df.to_csv(index=False), "result.csv",
-                           key=f"dl-{turn['id']}")
+        st.download_button(
+            "⬇️ Download CSV",
+            df.to_csv(index=False),
+            "result.csv",
+            key=f"dl-{turn['id']}",
+        )
     with tabs[i + 1]:
         st.code(turn["sql"], language="sql")
 
@@ -86,35 +91,64 @@ try:
     db, agent = load_agent()
 except Exception as e:  # missing API key, missing DB, etc.
     st.error(f"**Setup problem:** {e}")
-    st.info("Check your `.env` (copy `.env.example`) and run `python scripts/seed_db.py` "
-            "to create the sample database.")
+    st.info(
+        "Check your `.env` (copy `.env.example`) and run `python scripts/seed_db.py` "
+        "to create the sample database."
+    )
     st.stop()
 
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = str(uuid.uuid4())
     st.session_state.turns = []
+    # history: list of {session_id, question, timestamp, row_count}
+    st.session_state.history = []
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.title("📊 SQL Analyst Agent")
     st.caption(f"`{config.LLM_PROVIDER}:{config.LLM_MODEL}` · {db.dialect}")
-    if st.button("➕ New chat", width="stretch"):
+
+    if st.button("➕ New chat", use_container_width=True):
         st.session_state.thread_id = str(uuid.uuid4())
         st.session_state.turns = []
         st.rerun()
 
-    st.subheader("Try asking")
+    # -- Example questions
+    st.subheader("💡 Try asking")
     for q in EXAMPLES:
-        if st.button(q, width="stretch", key=f"ex-{q}"):
+        if st.button(q, use_container_width=True, key=f"ex-{q}"):
             st.session_state.pending = q
 
+    # -- Query history
+    if st.session_state.get("history"):
+        st.divider()
+        st.subheader("🕒 Query History")
+        # Show newest first
+        for entry in reversed(st.session_state.history[-20:]):
+            ts = entry["timestamp"]
+            rows = entry.get("row_count", "?")
+            label = entry["question"]
+            # Truncate long questions for display
+            display = label if len(label) <= 38 else label[:35] + "…"
+            if st.button(
+                f"{display}",
+                key=f"hist-{entry['id']}",
+                help=f"🕒 {ts}  ·  {rows} rows — click to re-ask",
+                use_container_width=True,
+            ):
+                st.session_state.pending = label
+
+    # -- Schema viewer
+    st.divider()
     with st.expander(f"🗂️ Schema ({len(db.table_names)} tables)"):
         st.code(db.schema, language="text")
 
 # ------------------------------------------------------------------ chat
 st.header("Ask your database anything")
-st.caption("Plain English in → validated SQL, results, a chart and an answer out. "
-           "Errors are fed back to the agent so it can fix its own queries.")
+st.caption(
+    "Plain English in → validated SQL, results, a chart and an answer out. "
+    "Errors are fed back to the agent so it can fix its own queries."
+)
 
 for turn in st.session_state.turns:
     with st.chat_message("user"):
@@ -143,7 +177,7 @@ if question:
                             status.write(f"{label} → {len(data.get('rows', []))} rows")
                         else:
                             status.write(label)
-                status.update(label="Done", state="complete", expanded=False)
+                status.update(label="Done ✅", state="complete", expanded=False)
             except Exception as e:
                 status.update(label="Error", state="error")
                 st.error(f"Agent error: {e}")
@@ -158,4 +192,13 @@ if question:
         if final.get("cannot_answer") or (final.get("error") and not final.get("rows")):
             turn["columns"], turn["rows"] = [], []
         st.session_state.turns.append(turn)
+
+        # Save to history panel
+        st.session_state.history.append({
+            "id": str(uuid.uuid4()),
+            "question": question,
+            "timestamp": datetime.datetime.now().strftime("%H:%M:%S"),
+            "row_count": len(turn.get("rows") or []),
+        })
+
         render_result(turn)

@@ -3,6 +3,13 @@
     START -> generate_sql -> validate_sql -> execute_sql -> answer -> END
                  ^               |               |
                  |____ error ____|____ error ____|   (until MAX_ATTEMPTS, then give_up)
+
+Key design choices:
+- Nodes are plain Python functions; routing is conditional edges.
+- AgentState is a typed dict persisted by the LangGraph checkpointer.
+- The LLM is called twice per turn: once for SQL, once for the answer.
+- Chart selection is deterministic (no LLM call) to avoid hallucinated columns.
+- stream_answer() exposes the final answer as a token generator for streaming UIs.
 """
 
 from __future__ import annotations
@@ -177,3 +184,37 @@ def build_graph(
     g.add_edge("give_up", END)
 
     return g.compile(checkpointer=checkpointer)
+
+
+def stream_answer(llm, state: "AgentState") -> "Generator[str, None, None]":
+    """Stream the final answer tokens directly from the LLM.
+
+    Use this in the UI *after* the graph has run (SQL is validated + executed)
+    to show the answer as it's generated instead of waiting for the full response.
+
+    Usage in Streamlit::
+
+        for chunk in stream_answer(llm, final_state):
+            st.write(chunk)
+    """
+    from typing import Generator  # noqa: PLC0415
+
+    rows, columns = state["rows"], state["columns"]
+    preview = rows[:ANSWER_PREVIEW_ROWS]
+    truncated = f", showing first {len(preview)}" if len(rows) > len(preview) else ""
+
+    messages = [
+        SystemMessage(ANSWER_SYSTEM),
+        HumanMessage(ANSWER_USER.format(
+            question=state["question"], sql=state["sql"], n_rows=len(rows),
+            truncated=truncated, table=_markdown_table(columns, preview),
+        )),
+    ]
+    for chunk in llm.stream(messages):
+        content = chunk.content
+        if isinstance(content, str) and content:
+            yield content
+        elif isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("text"):
+                    yield block["text"]
