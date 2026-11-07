@@ -10,7 +10,7 @@ runs it read-only, and **fixes its own mistakes** by reading the database error,
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![LangGraph](https://img.shields.io/badge/LangGraph-agent-1C3C3C)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![CI](https://github.com/SaiMihir05/sql-analyst-agent/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/SaiMihir05/SQL-analyst/actions/workflows/ci.yml/badge.svg)
 
 <!-- Record a 20-second GIF of the app and put it here: it's the most important part of the README -->
 <!-- ![demo](docs/demo.gif) -->
@@ -62,7 +62,7 @@ The graph lives in [`app/graph.py`](app/graph.py). State is a typed dict; chat h
 ## 🚀 Quickstart
 
 ```bash
-git clone https://github.com/SaiMihir05/sql-analyst-agent.git
+git clone https://github.com/SaiMihir05/SQL-analyst.git
 cd sql-analyst-agent
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt

@@ -5,8 +5,8 @@ Thanks for your interest! This project is a learning-focused build — contribut
 ## Quick setup
 
 ```bash
-git clone https://github.com/SaiMihir05/sql-analyst-agent.git
-cd sql-analyst-agent
+git clone https://github.com/SaiMihir05/SQL-analyst.git
+cd SQL-analyst
 python -m venv .venv
 .venv\Scripts\activate        # Windows
 # source .venv/bin/activate   # macOS/Linux
