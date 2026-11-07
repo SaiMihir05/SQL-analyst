@@ -48,3 +48,4 @@ docs/         → architecture diagrams
 ## Day-by-day roadmap
 
 See [README.md](README.md#roadmap) for the planned improvements.
+
