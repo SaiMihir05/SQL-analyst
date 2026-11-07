@@ -56,3 +56,4 @@ def csv_to_engine(csv_bytes: bytes, filename: str) -> tuple[Engine, str]:
 
     engine = create_engine("sqlite://", creator=lambda: conn)
     return engine, table_name
+

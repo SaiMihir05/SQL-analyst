@@ -102,7 +102,9 @@ def build_graph(
 
         if state.get("error"):  # self-correction: show the model its own mistake
             messages.append(AIMessage(f"```sql\n{state['sql']}\n```"))
-            messages.append(HumanMessage(SQL_RETRY.format(sql=state["sql"], error=state["error"])))
+            messages.append(HumanMessage(
+                SQL_RETRY.format(sql=state["sql"], error=state["error"], dialect=db.dialect)
+            ))
 
         reply = _text(llm.invoke(messages))
         attempts = state["attempts"] + 1
