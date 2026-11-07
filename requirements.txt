@@ -1,0 +1,18 @@
+langgraph>=1.0
+langchain>=1.0
+langchain-core>=1.0
+sqlglot>=26.0
+sqlalchemy>=2.0
+pandas>=2.2
+plotly>=5.22
+streamlit>=1.48
+python-dotenv>=1.0
+
+# LLM providers - install the one you use (Gemini is the default)
+langchain-google-genai>=2.0
+# langchain-openai
+# langchain-anthropic
+# langchain-ollama
+
+# Postgres support (optional)
+# psycopg[binary]

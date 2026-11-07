@@ -1,0 +1,15 @@
+[project]
+name = "sql-analyst-agent"
+version = "0.1.0"
+description = "Text-to-SQL data analyst agent with self-correction, built on LangGraph"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

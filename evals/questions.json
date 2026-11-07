@@ -1,0 +1,92 @@
+[
+  {
+    "id": "total_customers",
+    "difficulty": "easy",
+    "question": "How many customers do we have?",
+    "gold_sql": "SELECT COUNT(*) AS n FROM customers"
+  },
+  {
+    "id": "prime_share",
+    "difficulty": "easy",
+    "question": "How many customers are prime members?",
+    "gold_sql": "SELECT COUNT(*) FROM customers WHERE is_prime = 1"
+  },
+  {
+    "id": "products_per_category",
+    "difficulty": "easy",
+    "question": "How many products are there in each category?",
+    "gold_sql": "SELECT category, COUNT(*) AS n FROM products GROUP BY category"
+  },
+  {
+    "id": "orders_by_status",
+    "difficulty": "easy",
+    "question": "Count orders by status.",
+    "gold_sql": "SELECT status, COUNT(*) FROM orders GROUP BY status"
+  },
+  {
+    "id": "top_cities_customers",
+    "difficulty": "easy",
+    "question": "Which 3 cities have the most customers?",
+    "gold_sql": "SELECT city, COUNT(*) AS n FROM customers GROUP BY city ORDER BY n DESC LIMIT 3"
+  },
+  {
+    "id": "revenue_2025",
+    "difficulty": "medium",
+    "question": "What was total revenue (quantity times unit price) in 2025 from delivered orders?",
+    "gold_sql": "SELECT ROUND(SUM(oi.quantity * oi.unit_price), 2) FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status = 'delivered' AND strftime('%Y', o.order_date) = '2025'"
+  },
+  {
+    "id": "top5_products_revenue",
+    "difficulty": "medium",
+    "question": "Top 5 products by total revenue (quantity times unit price) across all orders.",
+    "gold_sql": "SELECT p.name, ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue FROM order_items oi JOIN products p ON p.product_id = oi.product_id GROUP BY p.product_id ORDER BY revenue DESC LIMIT 5"
+  },
+  {
+    "id": "avg_rating_category",
+    "difficulty": "medium",
+    "question": "What is the average review rating for each product category, rounded to 2 decimals?",
+    "gold_sql": "SELECT p.category, ROUND(AVG(r.rating), 2) FROM reviews r JOIN products p ON p.product_id = r.product_id GROUP BY p.category"
+  },
+  {
+    "id": "monthly_orders_2026",
+    "difficulty": "medium",
+    "question": "Number of orders per month in 2026.",
+    "gold_sql": "SELECT strftime('%Y-%m', order_date) AS month, COUNT(*) FROM orders WHERE order_date >= '2026-01-01' AND order_date < '2027-01-01' GROUP BY month"
+  },
+  {
+    "id": "cancel_rate_payment",
+    "difficulty": "hard",
+    "question": "For each payment method, what percentage of orders were cancelled? Round to 2 decimals.",
+    "gold_sql": "SELECT payment_method, ROUND(100.0 * SUM(status = 'cancelled') / COUNT(*), 2) FROM orders GROUP BY payment_method"
+  },
+  {
+    "id": "top_customer_spend",
+    "difficulty": "hard",
+    "question": "Who is the single customer with the highest total spend (quantity times unit price) on delivered orders? Give name and amount.",
+    "gold_sql": "SELECT c.name, ROUND(SUM(oi.quantity * oi.unit_price), 2) AS spend FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'delivered' GROUP BY c.customer_id ORDER BY spend DESC LIMIT 1"
+  },
+  {
+    "id": "profit_by_category",
+    "difficulty": "hard",
+    "question": "Total gross profit by category, where profit is quantity times (unit price minus product cost), for delivered orders. Round to 2 decimals.",
+    "gold_sql": "SELECT p.category, ROUND(SUM(oi.quantity * (oi.unit_price - p.cost)), 2) FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status = 'delivered' GROUP BY p.category"
+  },
+  {
+    "id": "never_ordered",
+    "difficulty": "hard",
+    "question": "How many customers have never placed an order?",
+    "gold_sql": "SELECT COUNT(*) FROM customers WHERE customer_id NOT IN (SELECT customer_id FROM orders)"
+  },
+  {
+    "id": "festive_share",
+    "difficulty": "hard",
+    "question": "What percentage of all orders were placed in October or November? Round to 2 decimals.",
+    "gold_sql": "SELECT ROUND(100.0 * SUM(strftime('%m', order_date) IN ('10','11')) / COUNT(*), 2) FROM orders"
+  },
+  {
+    "id": "unanswerable",
+    "difficulty": "refusal",
+    "question": "What is the weather in Mumbai today?",
+    "gold_sql": null
+  }
+]
