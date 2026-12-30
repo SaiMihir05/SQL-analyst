@@ -54,6 +54,12 @@
     "gold_sql": "SELECT strftime('%Y-%m', order_date) AS month, COUNT(*) FROM orders WHERE order_date >= '2026-01-01' AND order_date < '2027-01-01' GROUP BY month"
   },
   {
+    "id": "aov_prime_vs_non_prime",
+    "difficulty": "medium",
+    "question": "What is the average order value (total item spend per order) for prime vs non-prime customers on delivered orders? Round to 2 decimals.",
+    "gold_sql": "WITH order_totals AS (SELECT o.order_id, c.is_prime, SUM(oi.quantity * oi.unit_price) AS total FROM orders o JOIN customers c ON c.customer_id = o.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'delivered' GROUP BY o.order_id, c.is_prime) SELECT is_prime, ROUND(AVG(total), 2) AS avg_order_value FROM order_totals GROUP BY is_prime"
+  },
+  {
     "id": "cancel_rate_payment",
     "difficulty": "hard",
     "question": "For each payment method, what percentage of orders were cancelled? Round to 2 decimals.",
@@ -84,9 +90,33 @@
     "gold_sql": "SELECT ROUND(100.0 * SUM(strftime('%m', order_date) IN ('10','11')) / COUNT(*), 2) FROM orders"
   },
   {
+    "id": "repeat_customers",
+    "difficulty": "hard",
+    "question": "How many customers have placed more than 1 delivered order?",
+    "gold_sql": "SELECT COUNT(*) FROM (SELECT customer_id FROM orders WHERE status = 'delivered' GROUP BY customer_id HAVING COUNT(*) > 1)"
+  },
+  {
+    "id": "yearly_revenue_growth",
+    "difficulty": "hard",
+    "question": "Show total delivered revenue and year-over-year percentage growth for 2024 and 2025. Round both to 2 decimals.",
+    "gold_sql": "WITH yearly AS (SELECT strftime('%Y', o.order_date) AS year, ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'delivered' AND strftime('%Y', o.order_date) IN ('2024', '2025') GROUP BY year) SELECT year, revenue, ROUND(100.0 * (revenue - LAG(revenue) OVER (ORDER BY year)) / LAG(revenue) OVER (ORDER BY year), 2) AS yoy_growth_pct FROM yearly ORDER BY year"
+  },
+  {
+    "id": "avg_discount_by_category",
+    "difficulty": "hard",
+    "question": "For each product category, what is the average discount percentage given on order items, highest first? Round to 2 decimals.",
+    "gold_sql": "SELECT p.category, ROUND(AVG(oi.discount_pct), 2) AS avg_discount_pct FROM order_items oi JOIN products p ON p.product_id = oi.product_id GROUP BY p.category ORDER BY avg_discount_pct DESC"
+  },
+  {
     "id": "unanswerable",
     "difficulty": "refusal",
     "question": "What is the weather in Mumbai today?",
+    "gold_sql": null
+  },
+  {
+    "id": "unanswerable_salaries",
+    "difficulty": "refusal",
+    "question": "What is the average salary of our warehouse employees?",
     "gold_sql": null
   }
 ]
