@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app import config
 from app.csv_loader import load_csv_database
 from app.db import Database
-from app.graph import build_graph, initial_state
+from app.graph import answer_memory_message, build_graph, initial_state, stream_answer
 
 st.set_page_config(page_title="SQL Analyst Agent", page_icon="📊", layout="wide")
 
@@ -30,7 +30,7 @@ STEP_LABELS = {
     "generate_sql": "✍️ Writing SQL",
     "validate": "🛡️ Safety check",
     "execute": "▶️ Running query",
-    "answer": "💬 Writing answer",
+    "answer": "💬 Preparing answer",
     "give_up": "🛑 Out of attempts",
 }
 
@@ -39,23 +39,30 @@ STEP_LABELS = {
 def load_agent():
     db = Database(config.DATABASE_URL)
     _ = db.schema  # warm the cache, fail fast on a bad DATABASE_URL
+    llm = config.get_llm()
     agent = build_graph(
-        config.get_llm(), db,
-        max_attempts=config.MAX_ATTEMPTS, max_rows=config.MAX_ROWS,
+        llm,
+        db,
+        max_attempts=config.MAX_ATTEMPTS,
+        max_rows=config.MAX_ROWS,
         checkpointer=MemorySaver(),
+        defer_answer=True,
     )
-    return db, agent
+    return db, llm, agent
 
 
-def load_csv_agent(csv_bytes: bytes, filename: str):
+def load_csv_agent(csv_bytes: bytes, filename: str, llm):
     """Build a fresh agent backed by a user-uploaded CSV."""
-    db, table_name = load_csv_database(csv_bytes, filename)
-    agent = build_graph(
-        config.get_llm(), db,
-        max_attempts=config.MAX_ATTEMPTS, max_rows=config.MAX_ROWS,
+    csv_db, table_name = load_csv_database(csv_bytes, filename)
+    csv_agent = build_graph(
+        llm,
+        csv_db,
+        max_attempts=config.MAX_ATTEMPTS,
+        max_rows=config.MAX_ROWS,
         checkpointer=MemorySaver(),
+        defer_answer=True,
     )
-    return db, agent, table_name
+    return csv_db, csv_agent, table_name
 
 
 def render_chart(chart: dict | None, df: pd.DataFrame) -> bool:
@@ -69,12 +76,13 @@ def render_chart(chart: dict | None, df: pd.DataFrame) -> bool:
         kwargs = {"markers": True} if chart_type == "line" else {}
         fig = kind(df, x=chart["x"], y=chart["y"], **kwargs)
     fig.update_layout(margin=dict(l=10, r=10, t=30, b=10), height=380)
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     return True
 
 
-def render_result(turn: dict) -> None:
-    st.markdown(turn["answer"])
+def render_result(turn: dict, *, show_answer: bool = True) -> None:
+    if show_answer and turn.get("answer"):
+        st.markdown(turn["answer"])
     if turn.get("attempts", 0) > 1 and turn.get("sql"):
         st.caption(f"🔁 Self-corrected · {turn['attempts']} attempts")
     if not turn.get("columns"):
@@ -87,12 +95,12 @@ def render_result(turn: dict) -> None:
             render_chart(turn["chart"], df)
         i = 1
     with tabs[i]:
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
         st.download_button(
             "⬇️ Download CSV",
             df.to_csv(index=False),
             "result.csv",
-            key=f"dl-{turn['id']}",
+            key=f"dl-{turn['uid']}",
         )
     with tabs[i + 1]:
         st.code(turn["sql"], language="sql")
@@ -100,7 +108,7 @@ def render_result(turn: dict) -> None:
 
 # ------------------------------------------------------------------ setup
 try:
-    db, agent = load_agent()
+    db, llm, agent = load_agent()
 except Exception as e:  # missing API key, missing DB, etc.
     st.error(f"**Setup problem:** {e}")
     st.info(
@@ -112,16 +120,21 @@ except Exception as e:  # missing API key, missing DB, etc.
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = str(uuid.uuid4())
     st.session_state.turns = []
-    # history: list of {id, question, timestamp, row_count}
+    # history: list of full turn snapshots with source/timestamp for instant replay
     st.session_state.history = []
     st.session_state.csv_agent = None   # None = use built-in DB
+
+csv_active = st.session_state.get("csv_agent") is not None
+active_db = st.session_state.csv_agent[0] if csv_active else db
+active_agent = st.session_state.csv_agent[1] if csv_active else agent
+active_source = f"csv:{st.session_state.csv_agent[2]}" if csv_active else "sample_db"
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.title("📊 SQL Analyst Agent")
-    st.caption(f"`{config.LLM_PROVIDER}:{config.LLM_MODEL}` · {db.dialect}")
+    st.caption(f"`{config.LLM_PROVIDER}:{config.LLM_MODEL}` · {active_db.dialect}")
 
-    if st.button("➕ New chat", use_container_width=True):
+    if st.button("➕ New chat", width="stretch"):
         st.session_state.thread_id = str(uuid.uuid4())
         st.session_state.turns = []
         st.rerun()
@@ -131,10 +144,10 @@ with st.sidebar:
     st.subheader("📂 Upload your own CSV")
     uploaded = st.file_uploader("Upload a CSV to query it", type=["csv"], label_visibility="collapsed")
     if uploaded is not None:
-        if st.button("🔄 Load CSV into agent", use_container_width=True):
+        if st.button("🔄 Load CSV into agent", width="stretch"):
             with st.spinner(f"Loading `{uploaded.name}`…"):
                 try:
-                    result = load_csv_agent(uploaded.getvalue(), uploaded.name)
+                    result = load_csv_agent(uploaded.getvalue(), uploaded.name, llm)
                     st.session_state.csv_agent = result
                     st.session_state.thread_id = str(uuid.uuid4())
                     st.session_state.turns = []
@@ -142,63 +155,67 @@ with st.sidebar:
                     st.rerun()
                 except Exception as e:
                     st.error(f"Could not load CSV: {e}")
-    if st.session_state.get("csv_agent"):
-        if st.button("🗄️ Back to sample database", use_container_width=True):
+    if csv_active:
+        if st.button("🗄️ Back to sample database", width="stretch"):
             st.session_state.csv_agent = None
             st.session_state.thread_id = str(uuid.uuid4())
             st.session_state.turns = []
             st.rerun()
 
     # -- Active data source indicator
-    if st.session_state.get("csv_agent"):
-        st.info("📂 Querying your uploaded CSV", icon="📂")
+    if csv_active:
+        st.info(f"Querying CSV table `{st.session_state.csv_agent[2]}`", icon="📂")
     else:
-        # -- Example questions (only shown for sample DB)
         st.divider()
         st.subheader("💡 Try asking")
         for q in EXAMPLES:
-            if st.button(q, use_container_width=True, key=f"ex-{q}"):
+            if st.button(q, width="stretch", key=f"ex-{q}"):
                 st.session_state.pending = q
 
-    # -- Query history
+    # -- Query history with instant replay + re-run
     if st.session_state.get("history"):
         st.divider()
-        st.subheader("🕒 Query History")
-        # Show newest first
+        hcol, ccol = st.columns([3, 1])
+        with hcol:
+            st.subheader("🕒 Query History")
+        with ccol:
+            if st.button("Clear", key="clear-history", help="Clear history"):
+                st.session_state.history = []
+                st.rerun()
         for entry in reversed(st.session_state.history[-20:]):
             ts = entry["timestamp"]
             rows = entry.get("row_count", "?")
             label = entry["question"]
-            # Truncate long questions for display
-            display = label if len(label) <= 38 else label[:35] + "…"
-            if st.button(
-                f"{display}",
-                key=f"hist-{entry['id']}",
-                help=f"🕒 {ts}  ·  {rows} rows — click to re-ask",
-                use_container_width=True,
-            ):
-                st.session_state.pending = label
+            display = label if len(label) <= 30 else label[:27] + "…"
+            col_replay, col_rerun = st.columns([5, 1])
+            with col_replay:
+                if st.button(
+                    display,
+                    key=f"replay-{entry['id']}",
+                    help=f"🕒 {ts} · {rows} rows ({entry['source']}) — click to replay instantly",
+                    width="stretch",
+                ):
+                    replayed = {**entry["turn"], "uid": str(uuid.uuid4())}
+                    st.session_state.turns.append(replayed)
+                    st.rerun()
+            with col_rerun:
+                if st.button("↻", key=f"rerun-{entry['id']}", help="Re-run live against current DB"):
+                    st.session_state.pending = label
 
     # -- Schema viewer
     st.divider()
-    active_db_view = st.session_state.csv_agent[0] if st.session_state.get("csv_agent") else db
-    with st.expander(f"🗂️ Schema ({len(active_db_view.table_names)} tables)"):
-        st.code(active_db_view.schema, language="text")
+    with st.expander(f"🗂️ Schema ({len(active_db.table_names)} tables)"):
+        st.code(active_db.schema, language="text")
 
 # ------------------------------------------------------------------ chat
 st.header("Ask your database anything")
-csv_active = st.session_state.get("csv_agent") is not None
 if csv_active:
-    _, _, csv_table = st.session_state.csv_agent
-    st.info(f"📂 Querying uploaded CSV — table: `{csv_table}`")
+    st.info(f"📂 Querying uploaded CSV — table: `{st.session_state.csv_agent[2]}`")
 else:
     st.caption(
-        "Plain English in → validated SQL, results, a chart and an answer out. "
+        "Plain English in → validated SQL, results, a chart and a streamed answer out. "
         "Errors are fed back to the agent so it can fix its own queries."
     )
-
-# Pick the active agent (CSV or default) — defined once here, used below
-active_agent = st.session_state.csv_agent[1] if csv_active else agent
 
 for turn in st.session_state.turns:
     with st.chat_message("user"):
@@ -234,21 +251,41 @@ if question:
                 st.stop()
 
         final = active_agent.get_state(cfg).values
+        failed_or_refused = bool(final.get("cannot_answer") or (final.get("error") and not final.get("rows")))
+
+        if failed_or_refused:
+            answer_text = final.get("answer") or ""
+            st.markdown(answer_text)
+        else:
+            answer_text = str(st.write_stream(stream_answer(llm, final))).strip()
+            active_agent.update_state(
+                cfg,
+                {
+                    "answer": answer_text,
+                    "messages": [answer_memory_message(answer_text, final.get("sql", ""))],
+                },
+                as_node="answer",
+            )
+
         turn = {
-            "id": len(st.session_state.turns),
+            "uid": str(uuid.uuid4()),
             "question": question,
-            **{k: final.get(k) for k in ("answer", "sql", "columns", "rows", "chart", "attempts")},
+            "answer": answer_text,
+            "sql": final.get("sql"),
+            "columns": [] if failed_or_refused else final.get("columns", []),
+            "rows": [] if failed_or_refused else final.get("rows", []),
+            "chart": None if failed_or_refused else final.get("chart"),
+            "attempts": final.get("attempts", 0),
         }
-        if final.get("cannot_answer") or (final.get("error") and not final.get("rows")):
-            turn["columns"], turn["rows"] = [], []
         st.session_state.turns.append(turn)
 
-        # Save to history panel
         st.session_state.history.append({
             "id": str(uuid.uuid4()),
             "question": question,
             "timestamp": datetime.datetime.now().strftime("%H:%M:%S"),
-            "row_count": len(turn.get("rows") or []),
+            "row_count": len(turn["rows"]),
+            "source": active_source,
+            "turn": dict(turn),
         })
 
-        render_result(turn)
+        render_result(turn, show_answer=False)

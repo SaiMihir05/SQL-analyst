@@ -15,6 +15,7 @@ Key design choices:
 from __future__ import annotations
 
 import re
+from collections.abc import Generator
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -86,6 +87,24 @@ def _markdown_table(columns: list[str], rows: list[list[Any]]) -> str:
     return f"{head}\n{body}"
 
 
+def _answer_messages(state: AgentState) -> list[AnyMessage]:
+    rows, columns = state["rows"], state["columns"]
+    preview = rows[:ANSWER_PREVIEW_ROWS]
+    truncated = f", showing first {len(preview)}" if len(rows) > len(preview) else ""
+    return [
+        SystemMessage(ANSWER_SYSTEM),
+        HumanMessage(ANSWER_USER.format(
+            question=state["question"], sql=state["sql"], n_rows=len(rows),
+            truncated=truncated, table=_markdown_table(columns, preview),
+        )),
+    ]
+
+
+def answer_memory_message(text: str, sql: str) -> AIMessage:
+    """Format an assistant turn so follow-ups can inspect the prior SQL."""
+    return AIMessage(f"{text}\n\nSQL used:\n```sql\n{sql}\n```")
+
+
 def build_graph(
     llm: BaseChatModel,
     db: Database,
@@ -93,6 +112,7 @@ def build_graph(
     max_attempts: int = 3,
     max_rows: int = 500,
     checkpointer=None,
+    defer_answer: bool = False,
 ):
     # ---------------------------------------------------------------- nodes
     def generate_sql(state: AgentState) -> dict:
@@ -133,23 +153,17 @@ def build_graph(
             text = f"I can't answer that from this database. {state['answer']}"
             return {"answer": text, "messages": [AIMessage(text)]}
 
-        rows, columns = state["rows"], state["columns"]
-        preview = rows[:ANSWER_PREVIEW_ROWS]
-        truncated = f", showing first {len(preview)}" if len(rows) > len(preview) else ""
-        reply = llm.invoke([
-            SystemMessage(ANSWER_SYSTEM),
-            HumanMessage(ANSWER_USER.format(
-                question=state["question"], sql=state["sql"], n_rows=len(rows),
-                truncated=truncated, table=_markdown_table(columns, preview),
-            )),
-        ])
+        chart = suggest_chart(state["columns"], state["rows"])
+        if defer_answer:
+            # Caller will stream the answer via stream_answer() and persist it.
+            return {"answer": "", "chart": chart}
+
+        reply = llm.invoke(_answer_messages(state))
         text = _text(reply).strip()
-        # Store the SQL in history so follow-ups ("now split by city") can build on it.
-        memory = f"{text}\n\nSQL used:\n```sql\n{state['sql']}\n```"
         return {
             "answer": text,
-            "chart": suggest_chart(columns, rows),
-            "messages": [AIMessage(memory)],
+            "chart": chart,
+            "messages": [answer_memory_message(text, state["sql"])],
         }
 
     def give_up(state: AgentState) -> dict:
@@ -188,31 +202,18 @@ def build_graph(
     return g.compile(checkpointer=checkpointer)
 
 
-def stream_answer(llm, state: "AgentState") -> "Generator[str, None, None]":
+def stream_answer(llm: BaseChatModel, state: AgentState) -> Generator[str, None, None]:
     """Stream the final answer tokens directly from the LLM.
 
-    Use this in the UI *after* the graph has run (SQL is validated + executed)
-    to show the answer as it's generated instead of waiting for the full response.
-
-    Usage in Streamlit::
-
-        for chunk in stream_answer(llm, final_state):
-            st.write(chunk)
+    Use this in the UI *after* the graph has run (with `defer_answer=True`)
+    so the answer is generated once and displayed token-by-token.
     """
-    from typing import Generator  # noqa: PLC0415
+    if state.get("cannot_answer") or (state.get("error") and not state.get("rows")):
+        if state.get("answer"):
+            yield state["answer"]
+        return
 
-    rows, columns = state["rows"], state["columns"]
-    preview = rows[:ANSWER_PREVIEW_ROWS]
-    truncated = f", showing first {len(preview)}" if len(rows) > len(preview) else ""
-
-    messages = [
-        SystemMessage(ANSWER_SYSTEM),
-        HumanMessage(ANSWER_USER.format(
-            question=state["question"], sql=state["sql"], n_rows=len(rows),
-            truncated=truncated, table=_markdown_table(columns, preview),
-        )),
-    ]
-    for chunk in llm.stream(messages):
+    for chunk in llm.stream(_answer_messages(state)):
         content = chunk.content
         if isinstance(content, str) and content:
             yield content

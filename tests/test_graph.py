@@ -1,9 +1,17 @@
 """End-to-end graph tests with a scripted fake LLM - no API key needed."""
 
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.graph import build_graph, extract_sql, initial_state
+from app.graph import (
+    _text,
+    answer_memory_message,
+    build_graph,
+    extract_sql,
+    initial_state,
+    stream_answer,
+)
 
 
 def make_agent(db, responses, **kw):
@@ -77,4 +85,56 @@ def test_memory_carries_across_turns(db):
 
 def test_extract_sql():
     assert extract_sql("Sure!\n```sql\nSELECT 1;\n```") == "SELECT 1"
-    assert extract_sql("SELECT 2") == "SELECT 2"
+    assert extract_sql("```SQL\nSELECT 2;;\n```") == "SELECT 2"
+    assert extract_sql("SELECT 3") == "SELECT 3"
+
+
+def test_text_handles_content_blocks():
+    msg = AIMessage(content=[{"type": "text", "text": "Hello "}, {"type": "text", "text": "world"}])
+    assert _text(msg) == "Hello world"
+
+
+def test_defer_answer_and_stream_answer(db):
+    llm = FakeListChatModel(responses=[
+        "```sql\nSELECT COUNT(*) AS n FROM customers\n```",
+        "There are 600 customers.",
+    ])
+    agent = build_graph(llm, db, checkpointer=MemorySaver(), defer_answer=True)
+    cfg = {"configurable": {"thread_id": "stream-t1"}}
+
+    state = agent.invoke(initial_state("How many customers?"), cfg)
+    assert state["rows"] == [[600]]
+    assert state["answer"] == ""  # deferred so LLM isn't called twice
+
+    chunks = list(stream_answer(llm, state))
+    full_text = "".join(chunks)
+    assert "600" in full_text
+
+    agent.update_state(
+        cfg,
+        {"answer": full_text, "messages": [answer_memory_message(full_text, state["sql"])]},
+        as_node="answer",
+    )
+    updated = agent.get_state(cfg).values
+    assert updated["answer"] == full_text
+    assert "SQL used" in updated["messages"][-1].content
+
+
+def test_stream_answer_refusal_does_not_call_llm():
+    class ExplodingLLM:
+        def stream(self, _messages):
+            raise AssertionError("LLM should not be called for refusals")
+
+    state = {"cannot_answer": True, "answer": "I can't answer that.", "rows": [], "columns": []}
+    assert list(stream_answer(ExplodingLLM(), state)) == ["I can't answer that."]
+
+
+def test_empty_result_set(db):
+    agent = make_agent(db, [
+        "```sql\nSELECT name FROM customers WHERE city = 'Atlantis'\n```",
+        "No customers found in Atlantis.",
+    ])
+    state = agent.invoke(initial_state("Customers in Atlantis?"), {"configurable": {"thread_id": "empty"}})
+    assert state["rows"] == []
+    assert state["chart"] is None
+    assert "Atlantis" in state["answer"]
