@@ -10,14 +10,17 @@ from langgraph.checkpoint.memory import MemorySaver
 from app import config
 from app.db import Database
 from app.graph import build_graph, initial_state
+from app.schema_rag import SchemaRetriever
 
 
 def main() -> None:
     db = Database(config.DATABASE_URL)
+    retriever = SchemaRetriever(db, threshold=config.SCHEMA_RAG_THRESHOLD, top_k=config.SCHEMA_TOP_K)
     agent = build_graph(
         config.get_llm(), db,
         max_attempts=config.MAX_ATTEMPTS, max_rows=config.MAX_ROWS,
         checkpointer=MemorySaver(),
+        schema_retriever=retriever,
     )
     thread = {"configurable": {"thread_id": str(uuid.uuid4())}}
 

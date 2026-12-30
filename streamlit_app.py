@@ -14,6 +14,7 @@ from app import config
 from app.csv_loader import load_csv_database
 from app.db import Database
 from app.graph import answer_memory_message, build_graph, initial_state, stream_answer
+from app.schema_rag import SchemaRetriever
 
 st.set_page_config(page_title="SQL Analyst Agent", page_icon="📊", layout="wide")
 
@@ -40,6 +41,7 @@ def load_agent():
     db = Database(config.DATABASE_URL)
     _ = db.schema  # warm the cache, fail fast on a bad DATABASE_URL
     llm = config.get_llm()
+    retriever = SchemaRetriever(db, threshold=config.SCHEMA_RAG_THRESHOLD, top_k=config.SCHEMA_TOP_K)
     agent = build_graph(
         llm,
         db,
@@ -47,6 +49,7 @@ def load_agent():
         max_rows=config.MAX_ROWS,
         checkpointer=MemorySaver(),
         defer_answer=True,
+        schema_retriever=retriever,
     )
     return db, llm, agent
 

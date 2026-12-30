@@ -27,6 +27,7 @@ from app.charts import suggest_chart
 from app.db import Database
 from app.guardrails import UnsafeSQLError, validate_sql
 from app.prompts import ANSWER_SYSTEM, ANSWER_USER, SQL_RETRY, SQL_SYSTEM
+from app.schema_rag import SchemaRetriever
 
 HISTORY_MESSAGES = 6      # prior chat messages given to the SQL writer (follow-up questions)
 ANSWER_PREVIEW_ROWS = 30  # rows shown to the LLM when it writes the final answer
@@ -113,10 +114,12 @@ def build_graph(
     max_rows: int = 500,
     checkpointer=None,
     defer_answer: bool = False,
+    schema_retriever: SchemaRetriever | None = None,
 ):
     # ---------------------------------------------------------------- nodes
     def generate_sql(state: AgentState) -> dict:
-        system = SystemMessage(SQL_SYSTEM.format(dialect=db.dialect, schema=db.schema))
+        schema = schema_retriever.retrieve_schema(state["question"]) if schema_retriever else db.schema
+        system = SystemMessage(SQL_SYSTEM.format(dialect=db.dialect, schema=schema))
         history = state["messages"][:-1][-HISTORY_MESSAGES:]
         messages = [system, *history, HumanMessage(state["question"])]
 

@@ -18,6 +18,10 @@ LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-2.5-flash")
 MAX_ATTEMPTS: int = int(os.getenv("MAX_ATTEMPTS", "3"))
 MAX_ROWS: int = int(os.getenv("MAX_ROWS", "500"))
 
+# Schema RAG: prune prompt schema when a DB exceeds this many tables.
+SCHEMA_RAG_THRESHOLD: int = int(os.getenv("SCHEMA_RAG_THRESHOLD", "10"))
+SCHEMA_TOP_K: int = int(os.getenv("SCHEMA_TOP_K", "8"))
+
 
 def get_llm():
     """Build the chat model. Swapping providers is a .env change, not a code change."""
