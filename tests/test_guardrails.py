@@ -23,6 +23,11 @@ def test_allows_read_only_queries(sql):
     "SELECT * INTO backup FROM customers",
     "ALTER TABLE customers ADD COLUMN x INT",
     "CREATE TABLE x AS SELECT * FROM customers",
+    "ATTACH DATABASE 'evil.db' AS evil",
+    "DETACH DATABASE evil",
+    "SELECT load_extension('evil.so')",
+    "SELECT readfile('/etc/passwd')",
+    "WITH x AS (DELETE FROM orders RETURNING *) SELECT * FROM x",
     "",
     "this is not sql at all (",
 ])
@@ -35,6 +40,16 @@ def test_adds_limit_when_missing():
     assert "LIMIT 50" in validate_sql("SELECT * FROM customers", max_rows=50)
 
 
+def test_adds_limit_to_union_when_missing():
+    out = validate_sql("SELECT name FROM products UNION SELECT name FROM customers", max_rows=25)
+    assert "LIMIT 25" in out
+
+
 def test_keeps_existing_limit():
     out = validate_sql("SELECT * FROM customers LIMIT 5", max_rows=50)
     assert "LIMIT 5" in out and "LIMIT 50" not in out
+
+
+def test_postgresql_dialect_translation():
+    out = validate_sql("SELECT * FROM customers", dialect="postgresql", max_rows=10)
+    assert "LIMIT 10" in out

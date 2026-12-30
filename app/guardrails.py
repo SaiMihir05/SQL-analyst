@@ -14,9 +14,12 @@ _FORBIDDEN = tuple(
     for name in (
         "Insert", "Update", "Delete", "Drop", "Create", "Alter", "Merge",
         "TruncateTable", "Command", "Pragma", "Into", "Copy", "Grant", "Use", "Set",
+        "Attach", "Detach", "LoadData",
     )
     if hasattr(exp, name)
 )
+
+_FORBIDDEN_FUNCTIONS = frozenset({"load_extension", "fts3_tokenizer", "readfile", "writefile", "edit"})
 
 
 class UnsafeSQLError(ValueError):
@@ -29,8 +32,9 @@ def validate_sql(sql: str, dialect: str = "sqlite", max_rows: int = 500) -> str:
     Rules:
       * exactly one statement
       * must be a query (SELECT / WITH ... SELECT / UNION ...)
-      * no DDL/DML/PRAGMA/SELECT INTO anywhere in the tree (incl. CTEs and subqueries)
-      * a LIMIT is added to top-level SELECTs that don't have one
+      * no DDL/DML/PRAGMA/ATTACH/SELECT INTO anywhere in the tree (incl. CTEs and subqueries)
+      * no dangerous file/extension functions (e.g. load_extension)
+      * a LIMIT is added to top-level SELECT/UNION queries that don't have one
     """
     read = _DIALECTS.get(dialect, dialect)
     if not sql or not sql.strip():
@@ -53,7 +57,12 @@ def validate_sql(sql: str, dialect: str = "sqlite", max_rows: int = 500) -> str:
         if found is not None:
             raise UnsafeSQLError(f"Forbidden operation in query: {found.key.upper()}.")
 
-    if isinstance(stmt, exp.Select) and stmt.args.get("limit") is None:
+    for func in stmt.find_all(exp.Anonymous):
+        name = (func.name or "").lower()
+        if name in _FORBIDDEN_FUNCTIONS:
+            raise UnsafeSQLError(f"Forbidden function in query: {name}.")
+
+    if isinstance(stmt, (exp.Select, exp.Union)) and stmt.args.get("limit") is None:
         stmt = stmt.limit(max_rows)
 
     return stmt.sql(dialect=read, pretty=True)
