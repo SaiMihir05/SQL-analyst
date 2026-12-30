@@ -11,6 +11,7 @@ import streamlit as st
 from langgraph.checkpoint.memory import MemorySaver
 
 from app import config
+from app.csv_loader import load_csv_database
 from app.db import Database
 from app.graph import build_graph, initial_state
 
@@ -48,15 +49,7 @@ def load_agent():
 
 def load_csv_agent(csv_bytes: bytes, filename: str):
     """Build a fresh agent backed by a user-uploaded CSV."""
-    engine, table_name = csv_to_engine(csv_bytes, filename)
-
-    # Build a Database wrapper around the in-memory SQLite engine
-    db = Database.__new__(Database)
-    db.url = "sqlite://"
-    db.engine = engine
-    db.sample_rows = 3
-    db.timeout_ms = 5_000
-
+    db, table_name = load_csv_database(csv_bytes, filename)
     agent = build_graph(
         config.get_llm(), db,
         max_attempts=config.MAX_ATTEMPTS, max_rows=config.MAX_ROWS,
