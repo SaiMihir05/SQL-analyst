@@ -30,8 +30,12 @@ runs it read-only, and **fixes its own mistakes** by reading the database error,
 | 📈 **Auto charts** | Deterministic chart picker (line for time series, bar for categories) — no LLM call, no hallucinated columns |
 | 🙅 **Knows its limits** | Questions the schema can't answer get a clear "can't answer" instead of made-up SQL |
 | 🔌 **Model-agnostic** | Gemini, OpenAI, Claude, or a free local model via Ollama — a one-line `.env` change |
-| 📏 **Evals** | Execution-accuracy benchmark over 15 easy → hard questions, including a refusal case |
-| ✅ **Tested** | 28 tests run with a scripted fake LLM: no API key needed in CI |
+| ⚡ **Streaming answers** | Token-by-token answer streaming in the UI with a single LLM answer call per turn |
+| 📂 **CSV upload** | Drop in any CSV and query it instantly in an in-memory SQLite database |
+| 🕒 **History replay** | Sidebar query history with instant zero-cost replay and one-click live re-run |
+| 🔎 **Schema RAG** | Zero-dependency BM25 + 1-hop foreign-key expansion for large databases (100+ tables) |
+| 📏 **Evals** | Execution-accuracy benchmark over 20 easy → hard questions, including 2 refusal cases and offline gold-SQL validation |
+| ✅ **Tested** | 72 tests run with scripted fake LLMs: no API key needed in CI |
 
 ## 🏗️ Architecture
 
@@ -108,13 +112,14 @@ then a follow-up like *"same thing but only for Bengaluru"*.
 ## 📏 Evaluation
 
 ```bash
-python -m evals.run_evals           # all questions
-python -m evals.run_evals --only hard
+python -m evals.run_evals --check-gold   # validate all gold SQL offline (no API key)
+python -m evals.run_evals                # run all 20 benchmark questions
+python -m evals.run_evals --only hard    # filter by difficulty
 ```
 
 A prediction counts as correct when it returns the **same data** as a hand-written gold query
 (order-insensitive, extra columns allowed, numbers rounded). The script reports accuracy per difficulty,
-how many questions needed self-correction, and latency, and writes `evals/results.json`.
+how many questions needed self-correction, latency, and a README-ready Markdown row, and writes `evals/results.json`.
 
 | Model | Easy | Medium | Hard | Refusal | Overall |
 |---|---|---|---|---|---|
@@ -136,17 +141,19 @@ bad column, guardrail blocks, giving up after max attempts, refusals, and multi-
 
 ```
 ├── app/
-│   ├── graph.py        # LangGraph agent: nodes, routing, self-correction loop
-│   ├── guardrails.py   # AST-based SQL safety validation
+│   ├── graph.py        # LangGraph agent: nodes, routing, self-correction loop, streaming
+│   ├── guardrails.py   # AST-based SQL safety validation (sqlglot)
 │   ├── db.py           # read-only DB access + schema introspection
-│   ├── charts.py       # deterministic chart selection
+│   ├── csv_loader.py   # in-memory SQLite loader for uploaded CSV files
+│   ├── schema_rag.py   # BM25 + FK-expansion retriever for large DBs (100+ tables)
+│   ├── charts.py       # deterministic chart selection (bar, line, scatter, pie)
 │   ├── prompts.py      # prompt templates
 │   ├── config.py       # env config + LLM factory
 │   └── cli.py          # terminal interface
-├── streamlit_app.py    # chat UI with live agent steps
+├── streamlit_app.py    # chat UI with streaming, CSV upload, and history replay
 ├── scripts/seed_db.py  # sample database generator
-├── evals/              # execution-accuracy benchmark
-├── tests/              # pytest suite (no API key needed)
+├── evals/              # 20-question execution-accuracy benchmark + offline validator
+├── tests/              # 72-test pytest suite (no API key needed)
 └── Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 ```
 
@@ -155,12 +162,12 @@ bad column, guardrail blocks, giving up after max attempts, refusals, and multi-
 | Day | Focus | Status |
 |-----|-------|--------|
 | Day 1 | Git setup, CI fixes, pie chart support, Streamlit deprecation fixes | ✅ Done |
-| Day 2 | System architecture diagram (Excalidraw) | 🔜 |
-| Day 3 | Query history sidebar with replay | 🔜 |
-| Day 4 | Streaming LLM answer tokens | 🔜 |
-| Day 5 | CSV upload — query your own data | 🔜 |
-| Day 6 | Run evals, fill benchmark table | 🔜 |
-| Day 7 | Schema RAG for large databases (100+ tables) | 🔜 |
+| Day 2 | System architecture diagram (Excalidraw) | ✅ Done |
+| Day 3 | Query history sidebar with instant replay & live re-run | ✅ Done |
+| Day 4 | Streaming LLM answer tokens (single LLM call per turn) | ✅ Done |
+| Day 5 | CSV upload — query your own data (hardened loader + tests) | ✅ Done |
+| Day 6 | Expand evals (20 cases + `--check-gold`); run live benchmark to fill table | 🟡 Ready to run |
+| Day 7 | Schema RAG for large databases (100+ tables, BM25 + FK expansion) | ✅ Done |
 
 Longer-term ideas:
 - [ ] Human-in-the-loop approval for expensive queries (LangGraph `interrupt`)

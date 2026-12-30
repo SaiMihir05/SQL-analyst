@@ -31,3 +31,6 @@ jobs:
 
       - name: Seed sample database
         run: python scripts/seed_db.py
+
+      - name: Validate eval gold SQL
+        run: python -m evals.run_evals --check-gold
