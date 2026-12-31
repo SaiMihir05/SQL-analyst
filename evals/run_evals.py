@@ -22,6 +22,7 @@ from pathlib import Path
 
 from app import config
 from app.db import Database
+from app.few_shot import FewShotRetriever
 from app.graph import build_graph, initial_state
 from app.guardrails import validate_sql
 from app.schema_rag import SchemaRetriever
@@ -114,6 +115,7 @@ def main() -> None:
         max_attempts=config.MAX_ATTEMPTS,
         max_rows=10_000,
         schema_retriever=retriever,
+        few_shot_retriever=FewShotRetriever(),
     )
 
     results = []

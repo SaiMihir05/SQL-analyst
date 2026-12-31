@@ -34,8 +34,10 @@ runs it read-only, and **fixes its own mistakes** by reading the database error,
 | 📂 **CSV upload** | Drop in any CSV and query it instantly in an in-memory SQLite database |
 | 🕒 **History replay** | Sidebar query history with instant zero-cost replay and one-click live re-run |
 | 🔎 **Schema RAG** | Zero-dependency BM25 + 1-hop foreign-key expansion for large databases (100+ tables) |
+| 📚 **Few-shot SQL** | BM25-retrieved verified question → SQL examples injected dynamically for complex queries |
+| 🛡️ **HITL approval** | Optional LangGraph `interrupt` pause before running expensive queries (`CROSS JOIN`, 3+ joins, `SELECT *` without `WHERE`) |
 | 📏 **Evals** | Execution-accuracy benchmark over 20 easy → hard questions, including 2 refusal cases and offline gold-SQL validation |
-| ✅ **Tested** | 72 tests run with scripted fake LLMs: no API key needed in CI |
+| ✅ **Tested** | 80 tests run with scripted fake LLMs: no API key needed in CI |
 
 ## 🏗️ Architecture
 
@@ -146,14 +148,15 @@ bad column, guardrail blocks, giving up after max attempts, refusals, and multi-
 │   ├── db.py           # read-only DB access + schema introspection
 │   ├── csv_loader.py   # in-memory SQLite loader for uploaded CSV files
 │   ├── schema_rag.py   # BM25 + FK-expansion retriever for large DBs (100+ tables)
+│   ├── few_shot.py     # BM25 retriever over verified question -> SQL examples
 │   ├── charts.py       # deterministic chart selection (bar, line, scatter, pie)
 │   ├── prompts.py      # prompt templates
 │   ├── config.py       # env config + LLM factory
 │   └── cli.py          # terminal interface
-├── streamlit_app.py    # chat UI with streaming, CSV upload, and history replay
+├── streamlit_app.py    # chat UI with streaming, CSV upload, HITL approval, and history replay
 ├── scripts/seed_db.py  # sample database generator
 ├── evals/              # 20-question execution-accuracy benchmark + offline validator
-├── tests/              # 72-test pytest suite (no API key needed)
+├── tests/              # 80-test pytest suite (no API key needed)
 └── Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 ```
 
@@ -170,8 +173,8 @@ bad column, guardrail blocks, giving up after max attempts, refusals, and multi-
 | Day 7 | Schema RAG for large databases (100+ tables, BM25 + FK expansion) | ✅ Done |
 
 Longer-term ideas:
-- [ ] Human-in-the-loop approval for expensive queries (LangGraph `interrupt`)
-- [ ] Few-shot examples retrieved from a library of verified question → SQL pairs
+- [x] Human-in-the-loop approval for expensive queries (LangGraph `interrupt`)
+- [x] Few-shot examples retrieved from a library of verified question → SQL pairs
 - [ ] LangSmith dataset + online evals
 
 ## 📄 License

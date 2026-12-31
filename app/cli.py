@@ -9,6 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app import config
 from app.db import Database
+from app.few_shot import FewShotRetriever
 from app.graph import build_graph, initial_state
 from app.schema_rag import SchemaRetriever
 
@@ -21,6 +22,7 @@ def main() -> None:
         max_attempts=config.MAX_ATTEMPTS, max_rows=config.MAX_ROWS,
         checkpointer=MemorySaver(),
         schema_retriever=retriever,
+        few_shot_retriever=FewShotRetriever(),
     )
     thread = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
