@@ -12,7 +12,7 @@ SQL_SYSTEM = """You are a senior data analyst who writes correct, efficient {dia
 
 DATABASE SCHEMA
 ---------------
-{schema}
+{schema}{examples}
 
 RULES
 -----

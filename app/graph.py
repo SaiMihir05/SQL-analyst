@@ -25,6 +25,7 @@ from langgraph.graph.message import add_messages
 
 from app.charts import suggest_chart
 from app.db import Database
+from app.few_shot import FewShotRetriever
 from app.guardrails import UnsafeSQLError, validate_sql
 from app.prompts import ANSWER_SYSTEM, ANSWER_USER, SQL_RETRY, SQL_SYSTEM
 from app.schema_rag import SchemaRetriever
@@ -115,11 +116,13 @@ def build_graph(
     checkpointer=None,
     defer_answer: bool = False,
     schema_retriever: SchemaRetriever | None = None,
+    few_shot_retriever: FewShotRetriever | None = None,
 ):
     # ---------------------------------------------------------------- nodes
     def generate_sql(state: AgentState) -> dict:
         schema = schema_retriever.retrieve_schema(state["question"]) if schema_retriever else db.schema
-        system = SystemMessage(SQL_SYSTEM.format(dialect=db.dialect, schema=schema))
+        examples = few_shot_retriever.format_examples(state["question"]) if few_shot_retriever else ""
+        system = SystemMessage(SQL_SYSTEM.format(dialect=db.dialect, schema=schema, examples=examples))
         history = state["messages"][:-1][-HISTORY_MESSAGES:]
         messages = [system, *history, HumanMessage(state["question"])]
 
