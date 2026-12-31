@@ -66,3 +66,32 @@ def validate_sql(sql: str, dialect: str = "sqlite", max_rows: int = 500) -> str:
         stmt = stmt.limit(max_rows)
 
     return stmt.sql(dialect=read, pretty=True)
+
+
+def expensive_query_reasons(sql: str, dialect: str = "sqlite") -> list[str]:
+    """Return human-readable reasons if a validated query looks expensive."""
+    read = _DIALECTS.get(dialect, dialect)
+    try:
+        stmt = sqlglot.parse_one(sql, read=read)
+    except ParseError:
+        return []
+
+    reasons: list[str] = []
+    joins = list(stmt.find_all(exp.Join))
+    if any((j.args.get("kind") or "").upper() == "CROSS" for j in joins):
+        reasons.append("Contains a CROSS JOIN (Cartesian product)")
+    if len(joins) >= 3:
+        reasons.append(f"Joins {len(joins) + 1} tables ({len(joins)} JOINs)")
+
+    if isinstance(stmt, exp.Select):
+        has_star = any(isinstance(e, exp.Star) for e in stmt.expressions)
+        if has_star and stmt.args.get("where") is None:
+            reasons.append("Scans all columns (SELECT *) without a WHERE filter")
+
+    for like in stmt.find_all((exp.Like, exp.ILike)):
+        pat = like.expression
+        if isinstance(pat, exp.Literal) and pat.is_string and str(pat.this).startswith("%"):
+            reasons.append("Uses a leading-wildcard LIKE pattern (full table scan)")
+            break
+
+    return reasons

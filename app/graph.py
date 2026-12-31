@@ -22,11 +22,12 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.types import interrupt
 
 from app.charts import suggest_chart
 from app.db import Database
 from app.few_shot import FewShotRetriever
-from app.guardrails import UnsafeSQLError, validate_sql
+from app.guardrails import UnsafeSQLError, expensive_query_reasons, validate_sql
 from app.prompts import ANSWER_SYSTEM, ANSWER_USER, SQL_RETRY, SQL_SYSTEM
 from app.schema_rag import SchemaRetriever
 
@@ -117,6 +118,7 @@ def build_graph(
     defer_answer: bool = False,
     schema_retriever: SchemaRetriever | None = None,
     few_shot_retriever: FewShotRetriever | None = None,
+    require_approval: bool = False,
 ):
     # ---------------------------------------------------------------- nodes
     def generate_sql(state: AgentState) -> dict:
@@ -146,6 +148,19 @@ def build_graph(
             return {"sql": validate_sql(state["sql"], db.dialect, max_rows), "error": None}
         except UnsafeSQLError as e:
             return {"error": f"Blocked by guardrails: {e}"}
+
+    def approve(state: AgentState) -> dict:
+        if not require_approval:
+            return {}
+        reasons = expensive_query_reasons(state["sql"], db.dialect)
+        if not reasons:
+            return {}
+        decision = interrupt({"sql": state["sql"], "reasons": reasons})
+        approved = decision is True or (isinstance(decision, dict) and bool(decision.get("approved")))
+        if approved:
+            return {}
+        msg = "Query execution was cancelled before running."
+        return {"cannot_answer": True, "answer": msg, "messages": [AIMessage(msg)]}
 
     def execute(state: AgentState) -> dict:
         try:
@@ -190,17 +205,22 @@ def build_graph(
             return "generate_sql" if state["attempts"] < max_attempts else "give_up"
         return route
 
+    def after_approve(state: AgentState) -> Literal["execute", "__end__"]:
+        return END if state.get("cannot_answer") else "execute"
+
     # ---------------------------------------------------------------- graph
     g = StateGraph(AgentState)
     g.add_node("generate_sql", generate_sql)
     g.add_node("validate", validate)
+    g.add_node("approve", approve)
     g.add_node("execute", execute)
     g.add_node("answer", answer)
     g.add_node("give_up", give_up)
 
     g.add_edge(START, "generate_sql")
     g.add_conditional_edges("generate_sql", after_generate, ["answer", "validate"])
-    g.add_conditional_edges("validate", retry_or("execute"), ["execute", "generate_sql", "give_up"])
+    g.add_conditional_edges("validate", retry_or("approve"), ["approve", "generate_sql", "give_up"])
+    g.add_conditional_edges("approve", after_approve, ["execute", END])
     g.add_conditional_edges("execute", retry_or("answer"), ["answer", "generate_sql", "give_up"])
     g.add_edge("answer", END)
     g.add_edge("give_up", END)
