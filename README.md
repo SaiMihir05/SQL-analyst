@@ -32,12 +32,13 @@ runs it read-only, and **fixes its own mistakes** by reading the database error,
 | 🔌 **Model-agnostic** | Gemini, OpenAI, Claude, or a free local model via Ollama — a one-line `.env` change |
 | ⚡ **Streaming answers** | Token-by-token answer streaming in the UI with a single LLM answer call per turn |
 | 📂 **CSV upload** | Drop in any CSV and query it instantly in an in-memory SQLite database |
-| 🕒 **History replay** | Sidebar query history with instant zero-cost replay and one-click live re-run |
+| 🕒 **History replay** | Persistent SQLite query history (`data/history.db`) with instant replay and one-click live re-run |
+| 🌐 **REST API** | FastAPI service (`app/api.py`) with `/ask`, `/approve`, `/schema`, and `/health` endpoints |
 | 🔎 **Schema RAG** | Zero-dependency BM25 + 1-hop foreign-key expansion for large databases (100+ tables) |
 | 📚 **Few-shot SQL** | BM25-retrieved verified question → SQL examples injected dynamically for complex queries |
 | 🛡️ **HITL approval** | Optional LangGraph `interrupt` pause before running expensive queries (`CROSS JOIN`, 3+ joins, `SELECT *` without `WHERE`) |
 | 📏 **Evals** | Execution-accuracy benchmark over 20 easy → hard questions, including 2 refusal cases and offline gold-SQL validation |
-| ✅ **Tested** | 80 tests run with scripted fake LLMs: no API key needed in CI |
+| ✅ **Tested** | 88 tests run with scripted fake LLMs: no API key needed in CI |
 
 ## 🏗️ Architecture
 
@@ -86,11 +87,15 @@ docker compose up --build
 # open http://localhost:8501
 ```
 
-Prefer the terminal?
+Prefer the terminal or a REST API?
 
 ```bash
 python -m app.cli "Top 5 products by revenue"
-python -m app.cli          # interactive chat
+python -m app.cli --json "Count orders by status"
+python -m app.cli --schema     # inspect database schema
+python -m app.cli              # interactive chat
+
+uvicorn app.api:app --reload   # REST API: POST /ask, POST /approve, GET /schema, GET /health
 ```
 
 ## 🗄️ Sample database
@@ -147,16 +152,18 @@ bad column, guardrail blocks, giving up after max attempts, refusals, and multi-
 │   ├── guardrails.py   # AST-based SQL safety validation (sqlglot)
 │   ├── db.py           # read-only DB access + schema introspection
 │   ├── csv_loader.py   # in-memory SQLite loader for uploaded CSV files
+│   ├── history.py      # persistent SQLite store for query history & instant replay
+│   ├── api.py          # FastAPI REST service (/ask, /approve, /schema, /health)
 │   ├── schema_rag.py   # BM25 + FK-expansion retriever for large DBs (100+ tables)
 │   ├── few_shot.py     # BM25 retriever over verified question -> SQL examples
 │   ├── charts.py       # deterministic chart selection (bar, line, scatter, pie)
 │   ├── prompts.py      # prompt templates
 │   ├── config.py       # env config + LLM factory
-│   └── cli.py          # terminal interface
+│   └── cli.py          # terminal interface (--json, --schema, interactive)
 ├── streamlit_app.py    # chat UI with streaming, CSV upload, HITL approval, and history replay
 ├── scripts/seed_db.py  # sample database generator
 ├── evals/              # 20-question execution-accuracy benchmark + offline validator
-├── tests/              # 80-test pytest suite (no API key needed)
+├── tests/              # 88-test pytest suite (no API key needed)
 └── Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 ```
 
