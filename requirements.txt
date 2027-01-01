@@ -6,6 +6,8 @@ sqlalchemy>=2.0
 pandas>=2.2
 plotly>=5.22
 streamlit>=1.48
+fastapi>=0.115
+uvicorn>=0.30
 python-dotenv>=1.0
 
 # LLM providers - install the one you use (Gemini is the default)
