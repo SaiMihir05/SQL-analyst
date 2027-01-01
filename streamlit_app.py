@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import uuid
 
 import pandas as pd
@@ -16,6 +15,7 @@ from app.csv_loader import load_csv_database
 from app.db import Database
 from app.few_shot import FewShotRetriever
 from app.graph import answer_memory_message, build_graph, initial_state, stream_answer
+from app.history import QueryHistoryStore
 from app.schema_rag import SchemaRetriever
 
 st.set_page_config(page_title="SQL Analyst Agent", page_icon="📊", layout="wide")
@@ -115,9 +115,16 @@ def render_result(turn: dict, *, show_answer: bool = True) -> None:
         st.code(turn["sql"], language="sql")
 
 
+@st.cache_resource
+def load_history_store() -> QueryHistoryStore:
+    return QueryHistoryStore("data/history.db")
+
+
 # ------------------------------------------------------------------ setup
 if "require_approval" not in st.session_state:
     st.session_state.require_approval = False
+
+history_store = load_history_store()
 
 try:
     db, llm, agent = load_agent(st.session_state.require_approval)
@@ -132,8 +139,8 @@ except Exception as e:  # missing API key, missing DB, etc.
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = str(uuid.uuid4())
     st.session_state.turns = []
-    # history: list of full turn snapshots with source/timestamp for instant replay
-    st.session_state.history = []
+    # history: list of full turn snapshots persisted in SQLite for instant replay
+    st.session_state.history = history_store.recent(20)
     st.session_state.csv_agent = None   # None = use built-in DB
     st.session_state.pending_approval = None
 
@@ -206,6 +213,7 @@ with st.sidebar:
             st.subheader("🕒 Query History")
         with ccol:
             if st.button("Clear", key="clear-history", help="Clear history"):
+                history_store.clear()
                 st.session_state.history = []
                 st.rerun()
         for entry in reversed(st.session_state.history[-20:]):
@@ -279,14 +287,8 @@ def _finalize_turn(question: str, cfg: dict, final: dict) -> None:
     }
     st.session_state.turns.append(turn)
 
-    st.session_state.history.append({
-        "id": str(uuid.uuid4()),
-        "question": question,
-        "timestamp": datetime.datetime.now().strftime("%H:%M:%S"),
-        "row_count": len(turn["rows"]),
-        "source": active_source,
-        "turn": dict(turn),
-    })
+    entry = history_store.save_turn(turn, source=active_source, thread_id=st.session_state.thread_id)
+    st.session_state.history.append(entry)
 
     render_result(turn, show_answer=False)
 
